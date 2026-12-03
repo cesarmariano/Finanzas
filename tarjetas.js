@@ -7,7 +7,7 @@ const RE_IMPORTE = /-?\(?\$?\s?\d{1,3}(?:\.\d{3})*,\d{2}\)?-?|-?\$?\s?\d+,\d{2}-
 const RE_FECHA_NUM = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b/;
 const RE_FECHA_TXT = /^(\d{1,2})[-/. ]+([A-Za-zÁÉÍÓÚáéíóú]{3,10})\.?[-/. ]+(\d{2,4})\b/;
 const RE_FECHA_CORTA = /^(\d{1,2})[-/](\d{1,2})\b(?![-/.]\d)/;
-const RE_NO_ITEM = /saldo anterior|saldo actual|su pago|pago en pesos|pago en d[oó]lares|pago m[ií]nimo|total (de )?consumos|total a pagar|subtotal|l[ií]mite de compra|l[ií]mite de cr[eé]dito|tasa nominal|t\.?n\.?a|t\.?e\.?a|c\.?f\.?t|pr[oó]ximo (cierre|vencimiento)|cierre anterior|vencimiento anterior/i;
+const RE_NO_ITEM = /saldo anterior|saldo actual|su pago|pago en pesos|pago en d[oó]lares|pago m[ií]nimo|total (de )?consumos|total a pagar|subtotal|l[ií]mite de compra|l[ií]mite de cr[eé]dito|tasa nominal|\bt\.?n\.?a\b|\bt\.?e\.?a\b|\bc\.?f\.?t\b|pr[oó]ximo (cierre|vencimiento)|cierre anterior|vencimiento anterior/i;
 const RE_IMPUESTO = /impuesto|rentas|direcci[oó]n ?general|municipalidad|muni ?c[oó]rdoba|automotor|inmobiliario|afip|\barca\b|i\.?v\.?a\b|percep|sellos|iibb|ingresos brutos|\bdb\.? ?rg|\brg ?\d{3,4}|ley ?\d{5}|pais\b|ganancias|retenci[oó]n/i;
 const RE_CARGO = /comisi[oó]n|inter[eé]s|cargo por|mantenimiento de cuenta|renovaci[oó]n anual|seguro de vida|punitorio|financiaci[oó]n/i;
 const RE_SERVICIO = /ecogas|gas cent|aguas|epec|mutual|paramoun|netflix|spotify|disney|hbo|\bmax\b|amazon prime|prime video|paramount|star\+|youtube|google|apple\.com|icloud|microsoft|adobe|chatgpt|openai|personal|movistar|claro|telecom|fibertel|telecentro|edenor|edesur|edelap|metrogas|naturgy|camuzzi|aysa|\babl\b|seguro|\bosde\b|swiss medical|galeno|medif[eé]|omint|cablevisi|directv|flow\b|gimnasio|megatlon|sport ?club|colegio|universidad|cuota social|expensas/i;
@@ -61,7 +61,7 @@ function interpretarResumen(lineas, opciones = {}) {
   let anio = Number(String(opciones.anio || new Date().getFullYear()));
   let vencimiento = '', cierre = '', totalARS = '', totalUSD = '';
   const omitir = new Set(); // renglones de la cabecera que no son consumos
-  const RE_FECHA_GLOBAL = /\b\d{1,2}[-/. ](?:\d{1,2}|[A-Za-zÁÉÍÓÚáéíóú]{3,10})\.?[-/. ]\d{2,4}\b/g;
+  const RE_FECHA_GLOBAL = /\b\d{1,2}([-/.])\d{1,2}\1\d{2,4}\b(?![.,]\d)|\b\d{1,2}[-/. ][A-Za-zÁÉÍÓÚáéíóú]{3,10}\.?[-/. ]\d{2,4}\b/g;
   /* Cabecera en dos renglones (BBVA): "CIERRE ACTUAL  VENCIMIENTO ACTUAL  SALDO ACTUAL $  SALDO ACTUAL U$S  PAGO MÍNIMO $"
      y debajo "29-Oct-26  11-Nov-26  223.568,36  26,79  20.403,00". Los valores se asignan en el orden de los títulos. */
   lineas.forEach((l, i) => {
@@ -84,6 +84,19 @@ function interpretarResumen(lineas, opciones = {}) {
       break;
     }
   });
+  if (!vencimiento) {
+    const v = todo.match(/total a pagar es\s*\$?\s*(-?[\d.]*\d,\d{2})[^]{0,40}?vence el\s+(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/i);
+    if (v) {
+      totalARS = Math.abs(parseMonto(v[1]));
+      const [d, m, a] = v[2].split('/');
+      vencimiento = fechaDe(d, m, a || '', anio);
+      const c = todo.match(/resumen actual cerr[oó] el\s+(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/i);
+      if (c) {
+        cierre = fechaDe(c[1], c[2], c[3] || '', anio);
+        if (cierre > vencimiento) cierre = fechaDe(c[1], c[2], '', anio - 1); // cierre de diciembre con vencimiento en enero
+      }
+    }
+  }
   if (!vencimiento) {
     // Formato en un renglón ("Vencimiento: 05/11/26"). Se descartan "vencimiento anterior" y "próximo vencimiento".
     for (const m of todo.matchAll(/(pr[oó]ximo\s+)?vencimiento(\s+actual|\s+anterior)?\s*:?\s*([^\n]{0,30})/gi)) {
@@ -117,20 +130,39 @@ function interpretarResumen(lineas, opciones = {}) {
   const items = [];
   const cierreMes = (cierre || vencimiento || `${anio}-12-31`);
   // Titular de los consumos: BBVA los agrupa en secciones "Consumos <Nombre Apellido>", una por titular.
-  let titularActual = '';
+  let titularActual = '', pendiente = null, fin = false;
   for (const [nl, l] of lineas.entries()) {
     const texto = l.texto.replace(/\s+/g, ' ').trim();
-    const sec = texto.match(/^consumos\s+(?!del\b|de la\b|en\b)(.+)$/i);
+    // Desde los textos legales no hay más consumos.
+    if (/^(informaci[oó]n\s+(legal|referencias)|legales y avisos|informaci[oó]n legal)|referencias:\s*tn:/i.test(texto)) fin = true;
+    if (fin) continue;
+    const tit = texto.match(/^(.+?),\s*(titular|adicional)$/i);
+    if (tit) { titularActual = titularDe(tit[1]) || capitalizar(tit[1].toLowerCase()); continue; }
+    const sec = texto.match(/^(?:detalle de\s+)?consumos\s+(?!del\b|de la\b|en\b)(?:tarjeta de cr[eé]dito de\s+)?(.+)$/i);
     if (sec && !/\d/.test(sec[1])) { titularActual = titularDe(sec[1]) || capitalizar(sec[1].toLowerCase()); continue; }
     if (/^(impuestos, cargos|sus pagos|pagos y ajustes)/i.test(texto)) { titularActual = ''; continue; }
     if (!texto || RE_NO_ITEM.test(texto) || omitir.has(nl)) continue;
     // Un renglón con dos o más fechas es de la cabecera (cierres y vencimientos), no un consumo.
     if ((texto.match(RE_FECHA_GLOBAL) || []).length >= 2) continue;
-    const f = leerFechaInicial(texto, anio);
-    const sinFecha = !f && (RE_IMPUESTO.test(texto) || RE_CARGO.test(texto));
+    let f = leerFechaInicial(texto, anio);
+    const tieneImporte = (texto.match(RE_IMPORTE) || []).length > 0;
+    // "Otros cargos" (IVA, sellos): no son de un titular.
+    if (/^otros\b/i.test(texto)) titularActual = '';
+    // Consumo en dos renglones: fecha y concepto arriba ("04/07/26 NOTA DE CREDITO SOLICITADA POR COMERCIO"), importe abajo.
+    // También un impuesto cuyo importe está uno o dos renglones más abajo ("IVA Operaciones..." / "(Base Imponible ...) 4.044,33").
+    if (!tieneImporte) {
+      if (texto.length < 90 && (f || RE_IMPUESTO.test(texto))) pendiente = { f, nl, texto: f ? texto.slice(f.largo) : texto.replace(/^otros\s+/i, '') };
+      continue;
+    }
+    let prefijo = '';
+    const vigente = pendiente && nl - pendiente.nl <= 2;
+    if (!f && vigente) { f = pendiente.f; prefijo = pendiente.texto.trim() + ' '; }
+    const conPendiente = !!prefijo;
+    pendiente = null;
+    const sinFecha = !f && (conPendiente || ((RE_IMPUESTO.test(texto) || RE_CARGO.test(texto)) && texto.length < 70));
     if (!f && !sinFecha) continue;
     // Importes al final de la línea (los números sin coma decimal, como cupones, no se toman).
-    const resto = f ? texto.slice(f.largo) : texto;
+    const resto = prefijo + (f && !prefijo ? texto.slice(f.largo) : texto);
     // Se descartan porcentajes (por ejemplo, la alícuota de una percepción).
     const encontrados = [...resto.matchAll(RE_IMPORTE)].filter(m => !/^\s*%/.test(resto.slice(m.index + m[0].length)));
     if (!encontrados.length) continue;
@@ -152,7 +184,8 @@ function interpretarResumen(lineas, opciones = {}) {
     let cuota = '';
     const mc = desc.match(/(?:C\.?\s?|cuota\s*)(\d{1,2})\s?\/\s?(\d{1,2})/i) || desc.match(/\b(\d{2})\/(\d{2})\b/);
     if (mc && Number(mc[1]) <= Number(mc[2])) { cuota = `${Number(mc[1])}/${Number(mc[2])}`; desc = desc.replace(mc[0], ' '); }
-    desc = desc.replace(/\(\s*-?[\d.,]+\s*\)/g, ' ').replace(/\b\d{5,}\b\*?/g, ' ').replace(/^[*\-\s]+/, '').replace(/\s{2,}/g, ' ').trim();
+    desc = desc.replace(/(?:^|\s)(?:NX\s+(?:Virtual|Visa|Master(?:card)?|Amex)|Naranja X)\s+\d{3,7}(?=\s)/gi, ' ').replace(/^(?:NX\s+(?:Virtual|Visa|Master(?:card)?|Amex)|Naranja X)\s+/i, '').replace(/\(base imponible[^)]*\)/i, ' ')
+      .replace(/\(\s*-?[\d.,]+\s*\)/g, ' ').replace(/\b\d{5,}\b\*?/g, ' ').replace(/^[*\-\s]+/, '').replace(/\s{2,}/g, ' ').trim();
     if (!desc) desc = 'Consumo';
     const esUSD = /\busd\b|u\$s|d[oó]lar/i.test(texto);
     finales.forEach((m, k) => {
@@ -496,7 +529,7 @@ function renderResumen(id, volver, borrador, lineasPDF) {
       // El mismo resumen: misma tarjeta y mismo mes, o cierres cercanos (por si el anterior tenía mal leído el vencimiento).
       const cerca = (a, b, d) => a && b && Math.abs(diasEntre(a, b)) <= d;
       const duplicado = esNuevo && vigentes('resumenes').find(x => x.tarjetaId === r.tarjetaId &&
-        (x.mes === r.mes || cerca(x.cierre, r.cierre, 10) || cerca(x.vencimiento, r.vencimiento, 10)));
+        (x.mes === r.mes || cerca(x.cierre, r.cierre, 10) || cerca(x.vencimiento, r.vencimiento, 10) || (x.archivo && x.archivo === r.archivo)));
       let aGuardar = r;
       if (duplicado) {
         if (confirm(`Ya hay un resumen de ${nombreTarjeta(r.tarjetaId)} para ${nombreMes(r.mes)}. ¿Reemplazarlo por este? Se conservan las cuentas asignadas a cada consumo y el estado del pago.`)) {

@@ -229,7 +229,7 @@ function borrarRegistro(col, id) {
 function combinar(a, b) {
   a = normalizar(JSON.parse(JSON.stringify(a)));
   b = normalizar(JSON.parse(JSON.stringify(b)));
-  const r = { version: 1, config: (a.config.actualizado || '') >= (b.config.actualizado || '') ? a.config : b.config };
+  const r = { version: 1, config: combinarConfig(a.config, b.config) };
   for (const c of COLECCIONES) {
     const mapa = new Map(a[c].map(x => [x.id, x]));
     for (const x of b[c]) {
@@ -240,6 +240,43 @@ function combinar(a, b) {
   }
   return normalizar(r);
 }
+
+/* Combina la configuración dato por dato (no como un bloque):
+   - si un dato tiene fecha de cambio en alguna copia, gana el cambio más reciente;
+   - si no tiene fecha, un valor cargado por el usuario gana sobre el valor inicial de la aplicación;
+   - si no, gana la copia modificada más recientemente.
+   Así, un dispositivo desactualizado no borra lo que se configuró en otro (por ejemplo, los titulares). */
+function combinarConfig(a, b) {
+  const ta = a._t || {}, tb = b._t || {};
+  const nueva = (a.actualizado || '') >= (b.actualizado || '') ? a : b, vieja = nueva === a ? b : a;
+  const esInicial = (k, v) => k in CONFIG_BASE && JSON.stringify(v) === JSON.stringify(CONFIG_BASE[k]);
+  const r = { _t: {} };
+  const claves = new Set([...Object.keys(a), ...Object.keys(b)].filter(k => k !== '_t' && k !== 'actualizado'));
+  for (const k of claves) {
+    let v;
+    if (ta[k] || tb[k]) v = (ta[k] || '') >= (tb[k] || '') ? a[k] : b[k];
+    else if (esInicial(k, nueva[k]) && !esInicial(k, vieja[k]) && vieja[k] !== undefined) v = vieja[k];
+    else v = nueva[k] !== undefined ? nueva[k] : vieja[k];
+    if (v !== undefined) r[k] = v;
+    const t = (ta[k] || '') >= (tb[k] || '') ? ta[k] : tb[k];
+    if (t) r._t[k] = t;
+  }
+  r.actualizado = (a.actualizado || '') >= (b.actualizado || '') ? a.actualizado : b.actualizado;
+  return r;
+}
+
+/* Registra la fecha de cambio de cada dato de la configuración que cambió desde la última vez que se guardó. */
+let configGuardada = JSON.stringify({});
+function sellarConfig() {
+  const previa = JSON.parse(configGuardada), t = ahora();
+  db.config._t = db.config._t || {};
+  for (const k of Object.keys(db.config)) {
+    if (k === '_t' || k === 'actualizado') continue;
+    if (JSON.stringify(db.config[k]) !== JSON.stringify(previa[k])) db.config._t[k] = t;
+  }
+  configGuardada = JSON.stringify(db.config);
+}
+const configSincronizada = () => { configGuardada = JSON.stringify(db.config); };
 
 /* ---------- Monedas ----------
    Pesos y dólares se llevan por separado y nunca se convierten: los dólares se cobran y se pagan en dólares

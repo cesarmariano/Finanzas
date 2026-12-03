@@ -255,6 +255,7 @@ async function sincronizar(interactivo, opciones = {}) {
     const inicio = ahora();
     const datos = await Drive.sincronizar(db, async (loc, remoto) => combinar(loc, remoto), respaldo, estadoSync);
     db = normalizar(datos);
+    configSincronizada();
     escribir(STORAGE_KEY, db);
     Object.assign(local, { driveConectado: true, ultimaSync: inicio, pendiente: false });
     if (!local.cuenta || opciones.elegirCuenta) { try { local.cuenta = await Drive.cuenta(); } catch (_) { /* se intentará la próxima vez */ } }

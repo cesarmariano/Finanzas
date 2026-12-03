@@ -13,6 +13,7 @@ function toast(msg, ms = 2000) {
 }
 
 function save() {
+  sellarConfig();
   if (!escribir(STORAGE_KEY, db)) toast('No se pudo guardar en este dispositivo.');
   if (local.driveConectado) { local.pendiente = true; guardarLocal(); programarSync(); }
   pintarNube();

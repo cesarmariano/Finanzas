@@ -5,8 +5,12 @@
    - CORRECCIÓN: corrección de errores.
    Al publicar cambios: aumentar el número y agregar la entrada al principio de NOVEDADES.
    También lo usa sw.js para que cada dispositivo descargue la versión nueva. */
-self.FIN_VERSION = '1.11.0';
+self.FIN_VERSION = '1.12.0';
 self.FIN_NOVEDADES = [
+  { v: '1.12.0', fecha: '2026-12-03', cambios: [
+    'Sincronización: la configuración (titulares, cuentas, reserva, tasas...) se combina dato por dato; un dispositivo desactualizado ya no borra lo configurado en otro.',
+    'Tarjeta Naranja X: se leen las cuotas de compras anteriores, las notas de crédito en dos renglones, el IVA, los titulares ("Titular" / "Adicional"), el cierre y el vencimiento; ya no se toman renglones de los textos legales.'
+  ] },
   { v: '1.11.0', fecha: '2026-11-27', cambios: [
     'Resumen bancario: un pago de tarjeta cuyo resumen no está cargado se registra igual como gasto ("Tarjeta sin itemizar"); al cargar después ese resumen, lo reemplaza.',
     'Transferencias recibidas con el CUIT pegado al nombre: se identifican (por ejemplo, transferencias propias).',

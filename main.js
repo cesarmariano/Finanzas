@@ -9,6 +9,7 @@ document.querySelectorAll('#bottom-nav [data-sec]').forEach(b => (b.onclick = ()
   irInicio();
 }));
 window.addEventListener('online', programarSync);
+configSincronizada();
 escribir(STORAGE_KEY, db); // guarda los valores iniciales, si es la primera vez
 // Corrige resúmenes de tarjeta leídos con versiones anteriores (impuestos duplicados, consumos en dólares).
 if (corregirResumenesGuardados()) save();
