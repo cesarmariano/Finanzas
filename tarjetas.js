@@ -186,6 +186,7 @@ function interpretarResumen(lineas, opciones = {}) {
     if (mc && Number(mc[1]) <= Number(mc[2])) { cuota = `${Number(mc[1])}/${Number(mc[2])}`; desc = desc.replace(mc[0], ' '); }
     desc = desc.replace(/(?:^|\s)(?:NX\s+(?:Virtual|Visa|Master(?:card)?|Amex)|Naranja X)\s+\d{3,7}(?=\s)/gi, ' ').replace(/^(?:NX\s+(?:Virtual|Visa|Master(?:card)?|Amex)|Naranja X)\s+/i, '').replace(/\(base imponible[^)]*\)/i, ' ')
       .replace(/\(\s*-?[\d.,]+\s*\)/g, ' ').replace(/\b\d{5,}\b\*?/g, ' ').replace(/^[*\-\s]+/, '').replace(/\s{2,}/g, ' ').trim();
+    desc = desc.replace(/\s+0?1$/, ''); // Naranja X: plan "01" = compra en un pago
     if (!desc) desc = 'Consumo';
     const esUSD = /\busd\b|u\$s|d[oó]lar/i.test(texto);
     finales.forEach((m, k) => {
