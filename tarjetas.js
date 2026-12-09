@@ -430,9 +430,10 @@ function renderResumen(id, volver, borrador, lineasPDF) {
   if (id && !guardado) return volver();
   const r = borrador || JSON.parse(JSON.stringify(guardado));
   const esNuevo = !guardado;
-  const cats = db.config.categorias;
+  let cats = db.config.categorias;
 
   function pintar() {
+    cats = db.config.categorias; // puede haber cuentas nuevas creadas desde esta pantalla
     const activos = r.items.filter(i => !i.excluido);
     const sumaARS = activos.filter(i => i.moneda !== 'USD').reduce((s, i) => s + num(i.monto), 0);
     const sumaUSD = activos.filter(i => i.moneda === 'USD').reduce((s, i) => s + num(i.monto), 0);
@@ -499,7 +500,7 @@ function renderResumen(id, volver, borrador, lineasPDF) {
             <b class="${num(i.monto) < 0 ? 'pos' : ''}">${esc(monto(i.monto, i.moneda))}</b>
             <button type="button" class="icon-btn mini" data-editar="${k}" aria-label="Editar consumo">&#9998;</button>
           </div>
-          ${i.excluido ? '' : `<div class="cats">${cats.map(c => `<button type="button" class="${i.categoria === c ? 'on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}</div>`}
+          ${i.excluido ? '' : `<div class="cats">${cats.map(c => `<button type="button" class="${i.categoria === c ? 'on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}<button type="button" data-cat-nueva>+ Nueva</button></div>`}
         </div>`).join('') || '<p class="hint vacio-lista">No hay consumos en esta vista.</p>'}</div>
 
       <div class="barra-guardar">
@@ -517,6 +518,11 @@ function renderResumen(id, volver, borrador, lineasPDF) {
     view.querySelectorAll('[data-filtro]').forEach(b => (b.onclick = () => { leerCabecera(); filtroItems = b.dataset.filtro; pintar(); }));
     view.querySelectorAll('[data-masivo]').forEach(b => (b.onclick = () => {
       leerCabecera(); r.items.forEach(i => { if (!i.excluido && !i.categoria) i.categoria = b.dataset.masivo; }); pintar();
+    }));
+    view.querySelectorAll('.item [data-cat-nueva]').forEach(b => (b.onclick = () => {
+      const n = pedirCuentaNueva();
+      if (!n) return;
+      leerCabecera(); r.items[b.closest('.item').dataset.k].categoria = n; pintar();
     }));
     view.querySelectorAll('.item [data-cat]').forEach(b => (b.onclick = () => {
       const it = r.items[b.closest('.item').dataset.k];

@@ -42,6 +42,24 @@ const finPeriodo = mes => (diaCierre() ? fechaCal(mes, diaCierre()) : finDeMes(m
 const fechaEnMes = (mes, dia) => (diaCierre() && Number(dia) > diaCierre() ? fechaCal(sumarMeses(mes, -1), dia) : fechaCal(mes, dia));
 const textoPeriodo = mes => (diaCierre() ? `Del ${fmtFecha(inicioPeriodo(mes))} al ${fmtFecha(finPeriodo(mes))}` : '');
 
+/* Agrega cuentas de gasto nuevas (sin repetir). Acepta varias separadas por coma o por renglón. Devuelve las agregadas. */
+function agregarCuentas(texto) {
+  const actuales = new Set(db.config.categorias.map(c => normalizarTexto(c)));
+  const nuevas = String(texto || '').split(/[,\n;]+/).map(t => t.replace(/\s+/g, ' ').trim()).filter(Boolean)
+    .filter(t => { const k = normalizarTexto(t); if (actuales.has(k)) return false; actuales.add(k); return true; });
+  if (nuevas.length) { db.config.categorias = [...db.config.categorias, ...nuevas]; db.config.actualizado = ahora(); }
+  return nuevas;
+}
+// Pide el nombre de una cuenta nueva y la agrega. Devuelve el nombre (o '' si se canceló).
+function pedirCuentaNueva() {
+  const n = (prompt('Nombre de la cuenta nueva (por ejemplo: Gastos Alimentos):') || '').trim();
+  if (!n) return '';
+  const existente = db.config.categorias.find(c => normalizarTexto(c) === normalizarTexto(n));
+  if (existente) return existente;
+  agregarCuentas(n); save();
+  return n;
+}
+
 /* ---------- Titulares ---------- */
 const normalizarTexto = t => String(t || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
 const titulares = () => (Array.isArray(db.config.titulares) ? db.config.titulares : []).filter(t => t && t.nombre);

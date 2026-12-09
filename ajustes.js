@@ -36,7 +36,7 @@ function renderAjustes() {
       <h2>Cuentas de gasto</h2>
       <p class="hint">Cada gasto y cada consumo de tarjeta se asigna a una de estas cuentas.</p>
       <div class="chips">${c.categorias.map(x => `<button type="button" class="chip" data-quitar="${esc(x)}" title="Quitar">${esc(x)} ✕</button>`).join('')}</div>
-      <div class="agregar-linea"><input class="field" id="c-nueva-cat" placeholder="Nueva cuenta" autocomplete="off"><button class="btn" id="c-add-cat" type="button">Agregar</button></div>
+      <div class="agregar-linea"><textarea class="field" id="c-nueva-cat" rows="2" placeholder="Nueva cuenta (para agregar varias, sepárelas con coma o una por renglón)"></textarea><button class="btn" id="c-add-cat" type="button">Agregar</button></div>
     </div>
 
     <form class="card" id="fcfg" novalidate>
@@ -132,9 +132,9 @@ function renderAjustes() {
     c.categorias = c.categorias.filter(x => x !== cat); c.actualizado = ahora(); save(); renderAjustes();
   }));
   $('#c-add-cat').onclick = () => {
-    const n = $('#c-nueva-cat').value.trim();
-    if (!n || c.categorias.includes(n)) return;
-    c.categorias = [...c.categorias, n]; c.actualizado = ahora(); save(); renderAjustes();
+    const nuevas = agregarCuentas($('#c-nueva-cat').value);
+    if (!nuevas.length) { toast('Esas cuentas ya existen.'); return; }
+    save(); toast(`Agregada(s): ${nuevas.join(', ')}.`, 4000); renderAjustes();
   };
   $('#fcfg').onsubmit = e => {
     e.preventDefault();

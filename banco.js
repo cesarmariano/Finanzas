@@ -434,7 +434,8 @@ function renderExtracto(ext, lineasPDF, volver) {
       ...db.config.categorias.map(c => ['cat:' + c, 'Gasto: ' + c]),
       ...egresos.filter(c => !c.eventual).map(c => [c.id, c.nombre]),
       ['tarjeta', 'Pago de resumen de tarjeta de crédito'],
-      ['no', 'No es gasto (transferencia propia, ahorro, compra de dólares)']
+      ['no', 'No es gasto (transferencia propia, ahorro, compra de dólares)'],
+      ['nueva', '+ Nueva cuenta…']
     ];
     const visibles = ext.movimientos.map((m, k) => ({ m, k })).filter(({ m }) =>
       filtroExtracto === 'creditos' ? m.tipo === 'credito' : filtroExtracto === 'debitos' ? m.tipo === 'debito' : true);
@@ -509,7 +510,9 @@ function renderExtracto(ext, lineasPDF, volver) {
       b.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
     }));
     view.querySelectorAll('[data-sel]').forEach(s => (s.onchange = () => {
-      const m = ext.movimientos[s.dataset.sel]; m.asignado = s.value;
+      const m = ext.movimientos[s.dataset.sel];
+      if (s.value === 'nueva') { const n = pedirCuentaNueva(); if (n) m.asignado = 'cat:' + n; pintar(); return; }
+      m.asignado = s.value;
       s.closest('.item').classList.toggle('excluido', m.asignado === 'no');
       s.classList.toggle('sin-asignar', !m.asignado);
     }));
