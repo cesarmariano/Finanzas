@@ -270,14 +270,15 @@ const refSimple = m => `${m.fecha}|${num(m.monto).toFixed(2)}|${m.tipo === 'cred
 function movimientoExistente(m) {
   const tipo = m.tipo === 'credito' ? 'ingreso' : 'egreso';
   return vigentes('movimientos').find(x => !x.agrupado && (x.ref === refMovimiento(m) ||
-    (x.origen === 'banco' && x.fecha === m.fecha && x.tipo === tipo && Math.abs(num(x.monto) - m.monto) < 0.005))) || null;
+    ((x.origen === 'banco' || x.estado === 'realizado') && x.fecha === m.fecha && x.tipo === tipo && Math.abs(num(x.monto) - m.monto) < 0.005))) || null;
 }
 function refsImportadas() {
   const set = new Set();
   for (const x of vigentes('movimientos')) {
     if (x.ref) set.add(x.ref);
     (x.refs || []).forEach(r => set.add(r));
-    if (x.origen === 'banco' && !x.agrupado) set.add(`${x.fecha}|${num(x.monto).toFixed(2)}|${x.tipo}`);
+    // También los cargados a mano como cobrados o pagados: al importar el resumen no se duplican.
+    if (!x.agrupado && (x.origen === 'banco' || x.estado === 'realizado')) set.add(`${x.fecha}|${num(x.monto).toFixed(2)}|${x.tipo}`);
   }
   return set;
 }
