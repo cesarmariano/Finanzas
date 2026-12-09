@@ -5,8 +5,9 @@
    - CORRECCIÓN: corrección de errores.
    Al publicar cambios: aumentar el número y agregar la entrada al principio de NOVEDADES.
    También lo usa sw.js para que cada dispositivo descargue la versión nueva. */
-self.FIN_VERSION = '1.12.1';
+self.FIN_VERSION = '1.12.2';
 self.FIN_NOVEDADES = [
+  { v: '1.12.2', fecha: '2026-12-09', cambios: ['Tarjetas: se quitan caracteres extraños pegados a la fecha (un impuesto de Visa se contaba dos veces).', 'Resumen bancario: el año de los movimientos ya no se toma de fechas lejanas (por ejemplo, el vencimiento de un acuerdo).'] },
   { v: '1.12.1', fecha: '2026-12-03', cambios: ['Tarjeta Naranja X: el plan "01" (compra en un pago) ya no aparece en la descripción del consumo.'] },
   { v: '1.12.0', fecha: '2026-12-03', cambios: [
     'Sincronización: la configuración (titulares, cuentas, reserva, tasas...) se combina dato por dato; un dispositivo desactualizado ya no borra lo configurado en otro.',

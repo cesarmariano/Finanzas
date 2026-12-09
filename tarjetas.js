@@ -283,7 +283,8 @@ async function lineasDePDF(archivo, pedirClave) {
         if (fin != null) texto += p.x - fin > p.alto * 0.25 ? (p.x - fin > p.alto * 1.5 ? '   ' : ' ') : '';
         texto += p.s; fin = p.x2;
       }
-      lineas.push({ texto, partes: r.partes });
+      // Algunos PDF de BBVA pegan caracteres extraños antes de la fecha ("Ëijjz¶gÌ26-Nov-26 ..."): se quitan.
+      lineas.push({ texto: texto.replace(/^[^\s\d]+(?=\d{1,2}[-/.](?:\d{1,2}|[A-Za-z]{3}))/, ''), partes: r.partes });
     }
   }
   return lineas;

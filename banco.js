@@ -21,7 +21,11 @@ function interpretarExtracto(lineas, opciones = {}) {
   const todo = lineas.map(l => l.texto).join('\n');
   // Año de referencia: el de la última fecha completa del texto.
   const completas = [...todo.matchAll(/\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})\b/g)].map(m => fechaDe(m[1], m[2], m[3], 0)).filter(Boolean).sort();
-  const anio = completas.length ? Number(completas[completas.length - 1].slice(0, 4)) : Number(opciones.anio || new Date().getFullYear());
+  // Se ignoran fechas lejanas en el futuro (por ejemplo, el vencimiento de un acuerdo en descubierto).
+  const limite = sumarDias(hoy(), 60);
+  const cercanas = completas.filter(f => f <= limite);
+  const ultimaCompleta = cercanas.length ? cercanas[cercanas.length - 1] : '';
+  const anio = ultimaCompleta ? Number(ultimaCompleta.slice(0, 4)) : Number(opciones.anio || new Date().getFullYear());
 
   // Columnas de débito, crédito y saldo, si el extracto tiene encabezado.
   let colDeb = null, colCred = null;
@@ -92,7 +96,12 @@ function interpretarExtracto(lineas, opciones = {}) {
       (saldos[mon] = saldos[mon] || {}).inicial = v; previo = v; ultimo = null; continue;
     }
     if (RE_EXT_SALDO_FIN.test(texto) && imps.length) {
-      (saldos[monedaCuenta || 'ARS'] = saldos[monedaCuenta || 'ARS'] || {}).final = parseMonto(imps[imps.length - 1][0]); ultimo = null; continue;
+      const sd = (saldos[monedaCuenta || 'ARS'] = saldos[monedaCuenta || 'ARS'] || {});
+      sd.final = parseMonto(imps[imps.length - 1][0]);
+      // "SALDO AL 30 DE NOVIEMBRE": fecha del saldo.
+      const fa = texto.match(/saldo al (\d{1,2}) de ([a-záéíóú]+)/i);
+      if (fa) sd.fechaCierre = fechaDe(fa[1], fa[2], '', anio);
+      ultimo = null; continue;
     }
     const f = leerFechaInicial(texto, anio);
     if (!f || !f.fecha) {
@@ -136,7 +145,7 @@ function interpretarExtracto(lineas, opciones = {}) {
     movs.push(ultimo);
   }
   // Fechas sin año en resúmenes que cruzan el fin de año (diciembre en un resumen de enero).
-  const tope = completas.length ? sumarDias(completas[completas.length - 1], 45) : '';
+  const tope = ultimaCompleta ? sumarDias(ultimaCompleta, 45) : '';
   if (tope) [movs, compras, recibidas, enviadas].forEach(l => l.forEach(x => {
     if (x.fecha && x.fecha > tope) x.fecha = `${Number(x.fecha.slice(0, 4)) - 1}${x.fecha.slice(4)}`;
   }));
@@ -148,12 +157,14 @@ function interpretarExtracto(lineas, opciones = {}) {
   // Saldo final de cada moneda: el informado o el de su último movimiento.
   const ultimaFecha = movs.map(m => m.fecha).sort().pop() || '';
   for (const mon of MONEDAS) {
+    // Sólo se informa el saldo de las monedas con movimientos: una cuenta sin movimientos (por ejemplo, una cuenta
+    // corriente en $ 0 de un resumen consolidado) no reemplaza el saldo de la cuenta principal.
+    if (!movs.some(m => m.moneda === mon)) { delete saldos[mon]; continue; }
     const ult = [...movs].reverse().find(m => m.moneda === mon && m.saldo != null);
-    if (!ult && !(saldos[mon] && saldos[mon].final != null)) continue;
     saldos[mon] = saldos[mon] || {};
     // Saldo informado por el banco ("SALDO AL 20 DE NOVIEMBRE"): vale a la fecha de cierre del resumen.
-    if (saldos[mon].final != null) saldos[mon].fecha = ultimaFecha;
-    else { saldos[mon].final = ult.saldo; saldos[mon].fecha = ult.fecha; }
+    if (saldos[mon].final != null) saldos[mon].fecha = saldos[mon].fechaCierre || ultimaFecha;
+    else if (ult) { saldos[mon].final = ult.saldo; saldos[mon].fecha = ult.fecha; }
   }
   saldoInicial = (saldos[moneda] || {}).inicial ?? null;
   saldoFinal = (saldos[moneda] || {}).final ?? null;
