@@ -270,7 +270,15 @@ const refSimple = m => `${m.fecha}|${num(m.monto).toFixed(2)}|${m.tipo === 'cred
 function movimientoExistente(m) {
   const tipo = m.tipo === 'credito' ? 'ingreso' : 'egreso';
   return vigentes('movimientos').find(x => !x.agrupado && (x.ref === refMovimiento(m) ||
-    ((x.origen === 'banco' || x.estado === 'realizado') && x.fecha === m.fecha && x.tipo === tipo && Math.abs(num(x.monto) - m.monto) < 0.005))) || null;
+    ((x.origen === 'banco' || x.estado === 'realizado') && x.fecha === m.fecha && x.tipo === tipo && Math.abs(num(x.monto) - m.monto) < 0.005))) ||
+    manualCercano(m);
+}
+// Movimiento cargado a mano (no importado) con el mismo importe y tipo, hasta 7 días antes o después: es el mismo.
+function manualCercano(m) {
+  const tipo = m.tipo === 'credito' ? 'ingreso' : 'egreso';
+  return vigentes('movimientos').filter(x => !x.agrupado && x.origen !== 'banco' && x.tipo === tipo && x.fecha &&
+      (x.moneda || 'ARS') === (m.moneda || 'ARS') && Math.abs(num(x.monto) - m.monto) < 0.005 && Math.abs(diasEntre(x.fecha, m.fecha)) <= 7)
+    .sort((a, b) => Math.abs(diasEntre(a.fecha, m.fecha)) - Math.abs(diasEntre(b.fecha, m.fecha)))[0] || null;
 }
 function refsImportadas() {
   const set = new Set();
@@ -285,14 +293,22 @@ function refsImportadas() {
 
 /* ---------- Interfaz ---------- */
 async function importarExtracto(archivo, volver) {
-  toast('Leyendo el PDF…', 4000);
+  const esExcel = /\.(xlsx?|csv)$/i.test(archivo.name);
+  toast(esExcel ? 'Leyendo la planilla…' : 'Leyendo el PDF…', 4000);
   try {
-    const lineas = await lineasDePDF(archivo, incorrecta => prompt(incorrecta ? 'Clave incorrecta. Ingrese nuevamente la clave del PDF:' : 'El PDF está protegido. Ingrese la clave:'));
-    const r = interpretarExtracto(lineas);
-    if (!r.movimientos.length) toast('No se reconocieron movimientos en el PDF. Envíe el resumen para adaptar la lectura a ese formato.', 8000);
+    let lineas, r;
+    if (esExcel) {
+      const filas = await filasDeExcel(archivo);
+      r = interpretarPlanilla(filas);
+      lineas = filas.slice(0, 400).map(f => ({ texto: f.join('   ') }));
+    } else {
+      lineas = await lineasDePDF(archivo, incorrecta => prompt(incorrecta ? 'Clave incorrecta. Ingrese nuevamente la clave del PDF:' : 'El PDF está protegido. Ingrese la clave:'));
+      r = interpretarExtracto(lineas);
+    }
+    if (!r.movimientos.length) toast(`No se reconocieron movimientos en ${esExcel ? 'la planilla' : 'el PDF'}. Súbalo a la carpeta de Drive para adaptar la lectura a ese formato.`, 8000);
     const yaImportados = refsImportadas();
     r.movimientos.forEach(m => {
-      m.importado = yaImportados.has(refMovimiento(m)) || yaImportados.has(refSimple(m));
+      m.importado = yaImportados.has(refMovimiento(m)) || yaImportados.has(refSimple(m)) || !!manualCercano(m);
       m.sugerido = conceptoSugerido(m);
       // Si ya se registró como un movimiento individual, se muestra su asignación actual y se puede corregir.
       const x = m.importado ? movimientoExistente(m) : null;
@@ -302,8 +318,101 @@ async function importarExtracto(archivo, volver) {
     });
     renderExtracto({ ...r, archivo: archivo.name, actualizarSaldo: r.saldoFinal != null }, lineas, volver);
   } catch (e) {
-    toast(e && e.name === 'PasswordException' ? 'No se pudo abrir el PDF sin la clave.' : 'No se pudo leer el PDF: ' + (e.message || e), 8000);
+    toast(e && e.name === 'PasswordException' ? 'No se pudo abrir el PDF sin la clave.' : 'No se pudo leer el archivo: ' + (e.message || e), 8000);
   }
+}
+
+/* ---------- Movimientos descargados del home banking en planilla (.xls, .xlsx o .csv) ---------- */
+let cargaXLSX = null;
+function cargarXLSX() {
+  if (window.XLSX) return Promise.resolve();
+  if (!cargaXLSX) cargaXLSX = new Promise((ok, mal) => {
+    const s = document.createElement('script');
+    s.src = 'lib/xlsx.full.min.js'; s.onload = ok;
+    s.onerror = () => { cargaXLSX = null; mal(new Error('No se pudo cargar el lector de planillas.')); };
+    document.head.appendChild(s);
+  });
+  return cargaXLSX;
+}
+// Devuelve las filas de la primera hoja con datos, como texto (las fechas de Excel se pasan a dd/mm/aaaa).
+async function filasDeExcel(archivo) {
+  await cargarXLSX();
+  const libro = XLSX.read(new Uint8Array(await archivo.arrayBuffer()), { type: 'array', cellDates: true });
+  for (const nombre of libro.SheetNames) {
+    const filas = XLSX.utils.sheet_to_json(libro.Sheets[nombre], { header: 1, raw: true, defval: '' })
+      .map(f => f.map(v => (v instanceof Date ? `${String(v.getDate()).padStart(2, '0')}/${String(v.getMonth() + 1).padStart(2, '0')}/${v.getFullYear()}`
+        : typeof v === 'number' ? v : String(v).replace(/\s+/g, ' ').trim())));
+    if (filas.some(f => f.some(v => v !== ''))) return filas;
+  }
+  return [];
+}
+
+/* Interpreta una planilla de movimientos: busca la fila de títulos (Fecha, Concepto, Débito, Crédito, Importe, Saldo...)
+   y toma cada fila con fecha e importe. Devuelve lo mismo que interpretarExtracto. */
+function interpretarPlanilla(filas) {
+  const txt = v => String(v ?? '').trim();
+  const norm = v => normalizarTexto(v);
+  let ih = -1, col = {};
+  for (let i = 0; i < Math.min(filas.length, 40) && ih < 0; i++) {
+    const f = filas[i].map(norm);
+    const fecha = f.findIndex(c => /^FECHA( DE)?( OPERACION| MOVIMIENTO| VALOR)?$/.test(c) || c === 'FECHA');
+    const deb = f.findIndex(c => /DEBITO|EGRESO|RETIRO/.test(c));
+    const cred = f.findIndex(c => /CREDITO|INGRESO|DEPOSITO/.test(c));
+    const imp = f.findIndex(c => /^(IMPORTE|MONTO)/.test(c));
+    if (fecha >= 0 && (imp >= 0 || deb >= 0 || cred >= 0)) {
+      ih = i;
+      col = { fecha, deb, cred, imp,
+        desc: f.findIndex(c => /CONCEPTO|DESCRIPCION|DETALLE|MOVIMIENTO|LEYENDA/.test(c) && !/FECHA/.test(c)),
+        ref: f.findIndex(c => /REFERENCIA|COMPROBANTE|ORIGEN|CODIGO/.test(c)),
+        saldo: f.findIndex(c => /SALDO/.test(c)),
+        mon: f.findIndex(c => /^(MONEDA|MND|DIVISA)$/.test(c)) };
+    }
+  }
+  const cabecera = filas.slice(0, ih < 0 ? 15 : ih).map(f => f.join(' ')).join(' ');
+  const monedaTitulo = /u\$s|usd|d[oó]lar/i.test(cabecera) ? 'USD' : /\$|pesos|ars/i.test(cabecera) ? 'ARS' : '';
+  const movs = [];
+  if (ih < 0) return { movimientos: movs, saldos: {}, cuentas: [], monedaDetectada: false, moneda: 'ARS', desde: '', hasta: '', saldoInicial: null, saldoFinal: null };
+  const anioRef = new Date().getFullYear();
+  const numero = v => (typeof v === 'number' ? v : txt(v) ? parseMonto(txt(v)) : NaN);
+  for (const f of filas.slice(ih + 1)) {
+    const fv = txt(f[col.fecha]);
+    const fm = fv.match(/^(\d{1,2})[-/.](\d{1,2})(?:[-/.](\d{2,4}))?/) || fv.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!fm) continue;
+    const fecha = fm[0].length >= 10 && /^\d{4}/.test(fm[0]) ? `${fm[1]}-${fm[2]}-${fm[3]}` : fechaDe(fm[1], fm[2], fm[3] || '', anioRef);
+    if (!fecha) continue;
+    let importe = NaN;
+    const d = col.deb >= 0 ? numero(f[col.deb]) : NaN, c = col.cred >= 0 ? numero(f[col.cred]) : NaN;
+    if (!Number.isNaN(c) && c) importe = Math.abs(c);
+    else if (!Number.isNaN(d) && d) importe = -Math.abs(d);
+    else if (col.imp >= 0) importe = numero(f[col.imp]);
+    if (Number.isNaN(importe) || !importe) continue;
+    let desc = col.desc >= 0 ? txt(f[col.desc]) : '';
+    if (col.ref >= 0 && txt(f[col.ref]) && !/^\d+$/.test(txt(f[col.ref]))) desc = `${desc} ${txt(f[col.ref])}`.trim();
+    const saldo = col.saldo >= 0 ? numero(f[col.saldo]) : NaN;
+    const monFila = col.mon >= 0 ? (/u\$s|usd|d[oó]lar/i.test(txt(f[col.mon])) ? 'USD' : 'ARS') : '';
+    movs.push({ id: uid(), fecha, descripcion: desc.replace(/^\s*\d{2,4}\s+/, '').replace(/\s{2,}/g, ' ').trim() || 'Movimiento', original: desc,
+      monto: redondear(Math.abs(importe)), tipo: importe > 0 ? 'credito' : 'debito', saldo: Number.isNaN(saldo) ? null : saldo,
+      verificado: true, moneda: monFila || monedaTitulo || '' });
+  }
+  const moneda = monedaTitulo || 'ARS';
+  movs.forEach(m => { if (!m.moneda) m.moneda = moneda; });
+  completarConceptos(movs, [], [], [], []);
+  // Saldo final: el del movimiento más reciente que lo informe (las planillas suelen venir de la más nueva a la más vieja).
+  const saldos = {};
+  for (const mon of MONEDAS) {
+    const conSaldo = movs.filter(m => m.moneda === mon && m.saldo != null);
+    if (!conSaldo.length) continue;
+    const fechaMax = conSaldo.map(m => m.fecha).sort().pop();
+    const delDia = conSaldo.filter(m => m.fecha === fechaMax);
+    // Si hay varios movimientos ese día, el último en el orden del banco (arriba si viene de más nuevo a más viejo).
+    const ordenDesc = movs.length > 1 && movs[0].fecha >= movs[movs.length - 1].fecha;
+    const ult = ordenDesc ? delDia[0] : delDia[delDia.length - 1];
+    saldos[mon] = { final: ult.saldo, fecha: fechaMax };
+  }
+  const fechas = movs.map(m => m.fecha).sort();
+  return { movimientos: movs, saldos, cuentas: [], monedaDetectada: !!monedaTitulo || movs.some(m => m.moneda && col.mon >= 0), moneda,
+    desde: fechas[0] || '', hasta: fechas[fechas.length - 1] || '', saldoInicial: null, saldoFinal: (saldos[moneda] || {}).final ?? null,
+    titulares: [], compras: 0, transferencias: 0 };
 }
 
 let filtroExtracto = 'creditos';
@@ -336,7 +445,7 @@ function renderExtracto(ext, lineasPDF, volver) {
       <div class="card" id="fres">
         <p class="hint" style="margin-top:0">Leído de: <b>${esc(ext.archivo)}</b> · del ${fmtFecha(ext.desde)} al ${fmtFecha(ext.hasta)}</p>
         ${ext.monedaDetectada
-          ? `<p class="value" style="margin:0 0 10px">${ext.cuentas.map(c => `<b>${esc(c.texto)}</b> (${c.moneda === 'USD' ? 'dólares' : 'pesos'})`).join('<br>')}</p>`
+          ? `<p class="value" style="margin:0 0 10px">${ext.cuentas.length ? ext.cuentas.map(c => `<b>${esc(c.texto)}</b> (${c.moneda === 'USD' ? 'dólares' : 'pesos'})`).join('<br>') : `Cuenta en <b>${ext.moneda === 'USD' ? 'dólares' : 'pesos'}</b>`}</p>`
           : `<div class="form-row"><label>Moneda de la cuenta</label>${segmentado('x-moneda', [['ARS', 'Pesos'], ['USD', 'Dólares']], ext.moneda)}
               <p class="hint" style="margin:6px 0 0">El resumen no indica la moneda de la cuenta: elíjala.</p></div>`}
         ${monedasExt.map(mon => {

@@ -118,7 +118,7 @@ function renderMes() {
 
     ${tarjetaBanco(mes)}
 
-    <button class="btn" id="imp-banco" style="margin-top:4px">Importar resumen de la cuenta bancaria (PDF)</button>
+    <button class="btn" id="imp-banco" style="margin-top:4px">Importar movimientos del banco (PDF o Excel)</button>
     ${seccionLista('Ingresos', ingresos, '<button class="btn chico" id="add-ing">+ Ingreso</button>')}
     ${seccionLista('Gastos fijos y otros', egresos, '<button class="btn chico" id="add-egr">+ Gasto</button>')}
     ${seccionLista('Tarjetas de crédito', tarjetas, '<button class="btn chico" id="add-tar">+ Resumen</button>')}
@@ -140,7 +140,7 @@ function renderMes() {
       <button class="btn" id="pdf-mes">PDF del mes</button>
       <button class="btn" id="copiar-mes">Agregar habituales</button>
     </div>
-    <input type="file" id="banco-archivo" accept="application/pdf,.pdf" hidden>`;
+    <input type="file" id="banco-archivo" accept="application/pdf,.pdf,.xls,.xlsx,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden>`;
 
   $('#mes-ant').onclick = () => { mesVista = sumarMeses(mesVista, -1); renderMes(); };
   $('#mes-sig').onclick = () => { mesVista = sumarMeses(mesVista, 1); renderMes(); };

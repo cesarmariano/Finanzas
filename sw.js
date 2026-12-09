@@ -5,7 +5,7 @@ const FILES = [
   './', './index.html', './styles.css', './version.js', './config.js', './datos.js', './drive.js',
   './app.js', './tarjetas.js', './banco.js', './ahorro.js', './ajustes.js', './main.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
-  './lib/jspdf.umd.min.js', './lib/jspdf.plugin.autotable.min.js', './lib/pdf.min.js', './lib/pdf.worker.min.js'
+  './lib/jspdf.umd.min.js', './lib/jspdf.plugin.autotable.min.js', './lib/pdf.min.js', './lib/pdf.worker.min.js', './lib/xlsx.full.min.js'
 ];
 
 self.addEventListener('install', e => {
